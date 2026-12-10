@@ -1,0 +1,11 @@
+{
+	"geode": "6.1.0",
+	"gd": {
+		"win": "2.2091"
+	},
+	"id": "metomorfinov.gmode",
+	"name": "gmode",
+	"version": "v0.1.0",
+	"developer": "metomorfinov",
+	"description": "In-game mod browser that works through VPN, and a bot that plays levels by itself"
+}
