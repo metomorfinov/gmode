@@ -1,3 +1,5 @@
+#include "mods_tab.hpp"
+
 #include <Geode/Geode.hpp>
 #include <Geode/modify/CCKeyboardDispatcher.hpp>
 #include <imgui-cocos.hpp>
@@ -19,6 +21,13 @@ namespace {
         ImGui::SetNextWindowSize({640, 480}, ImGuiCond_FirstUseEver);
         ImGui::Begin("gmode");
         ImGui::TextDisabled("%s - Home: скрыть/показать", Mod::get()->getVersion().toVString().c_str());
+        if (ImGui::BeginTabBar("tabs")) {
+            if (ImGui::BeginTabItem("Моды")) {
+                mods_tab::draw();
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
+        }
         ImGui::End();
     }
 }

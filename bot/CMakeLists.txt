@@ -16,7 +16,8 @@ add_subdirectory($ENV{GEODE_SDK} ${CMAKE_CURRENT_BINARY_DIR}/geode)
 
 # Draw on top of everything, as a mod menu should.
 set(IMGUI_HOOK_EARLY OFF)
-CPMAddPackage("gh:matcool/gd-imgui-cocos#934958c68b1f050a8976d893584fa71368c1df1f")
+# Vendored matcool/gd-imgui-cocos@934958c with the cursor hack disabled (see src/backend.cpp).
+add_subdirectory(third_party/gd-imgui-cocos)
 target_link_libraries(${PROJECT_NAME} imgui-cocos)
 
 setup_geode_mod(${PROJECT_NAME})
