@@ -26,6 +26,7 @@ namespace {
     constexpr unsigned DECISION = 4;
     constexpr size_t CELL_DECISIONS = 8;
     constexpr float CELL_HEIGHT = 15;
+    constexpr double RISING = 1;
     // Each exploration gets its own chances per decision to press and to release, picked from these:
     // a quick press with a rare release holds through dash orbs and long ship climbs, frequent
     // switches spam waves.
@@ -40,6 +41,10 @@ namespace {
     constexpr int STUCK_PATIENCE = 2000;
     constexpr size_t STUCK_HORIZON = 2000;
     constexpr int KINDS = 1 << 10;
+    // A cell this far behind its frontier is practically never picked again. Its checkpoint (half a megabyte
+    // on big levels) is freed unless the cell lies on the way to a cell still in play, which polishing replays.
+    constexpr size_t FORGET_BEHIND = STUCK_HORIZON + 10 * static_cast<size_t>(PICK_FALLOFF);
+    constexpr size_t FORGET_STEP = 250;
     // With coins on, each collected coin makes a cell this many times more likely to be picked.
     constexpr double COIN_BONUS = 10;
     constexpr int MAX_COINS = 3;
@@ -89,6 +94,7 @@ namespace {
         practice_fix::Snapshot player2;
         std::vector<GameObject*> coins;
         int kind;
+        bool held;
         size_t nextGate;
         cocos2d::CCPoint position;
         int visits = 0;
@@ -120,6 +126,8 @@ namespace {
         // Furthest decision reached with each number of coins, and the attempt that last moved one.
         std::array<size_t, MAX_COINS + 1> furthest{};
         int advancedAt = 0;
+        // Furthest decision at the last forgetOldCells.
+        size_t forgottenAt = 0;
         // Furthest decision per kind of player state and number of coins.
         std::vector<size_t> kindFurthest = std::vector<size_t>(KINDS * (MAX_COINS + 1));
         // The running exploration: started at node `parent` (-1 is the level start) at decision `base`.
@@ -208,7 +216,8 @@ namespace {
             if (std::find(s.pickedCoins.begin(), s.pickedCoins.end(), coin) != s.pickedCoins.end()) {
                 continue;
             }
-            if (touches(layer, coin)) {
+            // Triggers move coins in and toggle them on and off: a coin counts only if touched while enabled.
+            if (!coin->m_isGroupDisabled && touches(layer, coin)) {
                 s.pickedCoins.push_back(coin);
             } else {
                 missed += coin->getObjectRect().getMaxX() < x;
@@ -300,13 +309,32 @@ namespace {
         return kind;
     }
 
+    // Item counters the player changed (blocks hit, items picked up) can open paths and coins later on.
+    uint64_t itemsHash(GJBaseGameLayer* layer) {
+        uint64_t sum = 0;
+        for (auto [id, value] : layer->m_effectManager->m_itemCountMap) {
+            if (value != 0) {
+                uint64_t item = 0;
+                mix(item, id);
+                mix(item, value);
+                sum += item;
+            }
+        }
+        return sum;
+    }
+
     uint64_t cellKey(PlayLayer* layer, size_t decision, int coins) {
         uint64_t key = 0;
         mix(key, decision / CELL_DECISIONS);
         mix(key, coins);
+        mix(key, s.held);
+        mix(key, static_cast<int64_t>(itemsHash(layer)));
         for (auto* p : {layer->m_player1, layer->m_player2}) {
             mix(key, static_cast<int64_t>(std::floor(p->m_position.y / CELL_HEIGHT)));
             mix(key, kindOf(layer, p));
+            // Rising and falling at the same height lead to different places: a jump over a spike to an orb
+            // needs the rising one, and the cell keeps whichever came first.
+            mix(key, (p->m_yVelocity > RISING) - (p->m_yVelocity < -RISING));
         }
         return key;
     }
@@ -329,7 +357,9 @@ namespace {
 
     void releaseCells() {
         for (auto& [key, cell] : s.cells) {
-            cell.checkpoint->release();
+            if (cell.checkpoint) {
+                cell.checkpoint->release();
+            }
         }
         s.cells.clear();
     }
@@ -414,6 +444,9 @@ namespace {
         std::vector<Cell*> options;
         std::vector<double> weights;
         for (auto& [key, cell] : s.cells) {
+            if (!cell.checkpoint) {
+                continue;
+            }
             size_t front = s.furthest[cell.coinCount()];
             if (size_t kindFront = s.kindFurthest[cell.kind * (MAX_COINS + 1) + cell.coinCount()];
                 stuck && kindFront + STUCK_HORIZON >= front) {
@@ -440,6 +473,10 @@ namespace {
         practice_fix::apply(layer->m_player1, cell.player1);
         practice_fix::apply(layer->m_player2, cell.player2);
         beginExploration(cell.node, s.nodes[cell.node].decision);
+        // The snapshot already holds the button in PlayerObject; pressing again would be a new click,
+        // and the release queued before the respawn must not reach the restored player.
+        layer->m_queuedButtons.clear();
+        s.held = s.want = cell.held;
         s.pickedCoins = cell.coins;
         s.nextGate = cell.nextGate;
     }
@@ -454,7 +491,25 @@ namespace {
         respawnAt(layer, *cell);
     }
 
-    // Checkpoints are taken only while released: after a respawn the button is up again.
+    void forgetOldCells() {
+        std::vector<bool> keep(s.nodes.size());
+        for (auto& [key, cell] : s.cells) {
+            if (!cell.checkpoint || s.nodes[cell.node].decision + FORGET_BEHIND < s.furthest[cell.coinCount()]) {
+                continue;
+            }
+            for (int n = cell.node; n >= 0 && !keep[n]; n = s.nodes[n].parent) {
+                keep[n] = true;
+            }
+        }
+        for (auto& [key, cell] : s.cells) {
+            if (cell.checkpoint && !keep[cell.node]) {
+                cell.checkpoint->release();
+                cell.checkpoint = nullptr;
+            }
+        }
+    }
+
+    // Cells are taken while holding too, so long holds (dash orbs) can be found in pieces.
     void addCell(PlayLayer* layer, uint64_t key, size_t k, int coins) {
         auto* checkpoint = layer->createCheckpoint();
         checkpoint->retain();
@@ -472,7 +527,11 @@ namespace {
         kindFront = std::max(kindFront, k);
         s.cells.emplace(key, Cell{s.parent, checkpoint, GameToolbox::getfast_srand(),
             practice_fix::capture(layer->m_player1), practice_fix::capture(layer->m_player2), s.pickedCoins, kind,
-            s.nextGate, layer->m_player1->m_position});
+            s.held, s.nextGate, layer->m_player1->m_position});
+        if (k >= s.forgottenAt + FORGET_STEP) {
+            s.forgottenAt = k;
+            forgetOldCells();
+        }
     }
 
     // Runs between physics steps. Returns false if it abandoned the exploration instead.
@@ -486,9 +545,7 @@ namespace {
             int coins = s.coins ? collectedCoins() : 0;
             auto key = cellKey(layer, k, coins);
             if (!s.cells.contains(key)) {
-                if (!s.held) {
-                    addCell(layer, key, k, coins);
-                }
+                addCell(layer, key, k, coins);
             } else if (++s.idle > IDLE_LIMIT) {
                 restart(layer);
                 return false;
@@ -512,7 +569,7 @@ namespace {
     // Replays `inputs` from the latest valid anchor at or before `frame`.
     void replayFrom(PlayLayer* layer, std::vector<macro::Input> inputs, unsigned frame) {
         auto anchor = std::ranges::find_if(s.anchors.rbegin(), s.anchors.rend(),
-            [&](Anchor const& a) { return a.valid && a.frame <= frame; });
+            [&](Anchor const& a) { return a.valid && a.cell->checkpoint && a.frame <= frame; });
         unsigned from = 0;
         if (anchor == s.anchors.rend()) {
             restartFromStart(layer);
@@ -571,7 +628,7 @@ namespace {
     }
 
     bool converged(PlayLayer* layer, Cell const& cell) {
-        return !s.held && practice_fix::sameMotion(layer->m_player1, cell.player1) &&
+        return s.held == cell.held && practice_fix::sameMotion(layer->m_player1, cell.player1) &&
             (!layer->m_gameState.m_isDualMode || practice_fix::sameMotion(layer->m_player2, cell.player2)) &&
             sameCoins(cell.coins) && s.nextGate == cell.nextGate;
     }
