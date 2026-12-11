@@ -199,15 +199,22 @@ namespace {
             (layer->m_gameState.m_isDualMode && layer->m_player2->getObjectRect().intersectsRect(rect));
     }
 
+    // The level only scrolls forward: a run that leaves more coins behind than the level has to spare
+    // can no longer collect all of them and counts as a death.
     void checkCoins(PlayLayer* layer) {
+        float x = layer->m_player1->getObjectRect().getMinX();
+        int missed = 0;
         for (auto* coin : s.coinObjects) {
             if (std::find(s.pickedCoins.begin(), s.pickedCoins.end(), coin) != s.pickedCoins.end()) {
                 continue;
             }
             if (touches(layer, coin)) {
                 s.pickedCoins.push_back(coin);
+            } else {
+                missed += coin->getObjectRect().getMaxX() < x;
             }
         }
+        s.died |= missed > static_cast<int>(s.coinObjects.size()) - s.requiredCoins;
     }
 
     bool isRoutePortal(GameObjectType type) {
@@ -685,11 +692,14 @@ void solver::start(Options options) {
         .started = Clock::now(),
     };
     findCoins(layer);
+    s.requiredCoins = std::min(s.requiredCoins, static_cast<int>(s.coinObjects.size()));
+    s.coins = s.coins && s.requiredCoins > 0;
     if (s.portals) {
         findGates(layer);
     }
-    log::info("solver started on {} ({}): coins {} of {}, {} portal gates", std::string(layer->m_level->m_levelName),
-        layer->m_level->m_levelID.value(), s.coins, required, s.gates.size());
+    log::info("solver started on {} ({}): coins {} ({} of {} coin objects), {} portal gates",
+        std::string(layer->m_level->m_levelName), layer->m_level->m_levelID.value(), s.coins, s.requiredCoins,
+        s.coinObjects.size(), s.gates.size());
     engine->setBackgroundMusicVolume(0);
     engine->setEffectsVolume(0);
     if (!layer->m_isPracticeMode) {
