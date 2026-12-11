@@ -1,5 +1,6 @@
 #include "bot_tab.hpp"
 #include "bot.hpp"
+#include "gd_style.hpp"
 #include "macro.hpp"
 #include "solver.hpp"
 
@@ -26,19 +27,19 @@ void bot_tab::draw() {
         ImGui::Checkbox("Собирать все монетки", &options.coins);
         ImGui::Checkbox("Не пропускать порталы", &options.portals);
         ImGui::BeginDisabled(!level);
-        if (ImGui::Button("Пройти сам", {140, 0})) {
+        if (gd_style::button("Пройти сам", {160, gd_style::BIG_HEIGHT})) {
             solver::start(options);
         }
         ImGui::SameLine();
-        if (ImGui::Button("Записать", {140, 0})) {
+        if (gd_style::button("Записать", {160, gd_style::BIG_HEIGHT})) {
             bot::record();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Воспроизвести", {140, 0})) {
+        if (gd_style::button("Воспроизвести", {160, gd_style::BIG_HEIGHT})) {
             bot::play();
         }
         ImGui::EndDisabled();
-    } else if (ImGui::Button("Стоп", {140, 0})) {
+    } else if (gd_style::button("Стоп", {160, gd_style::BIG_HEIGHT}, gd_style::Tint::Red)) {
         solver::stop();
         bot::stop();
     }

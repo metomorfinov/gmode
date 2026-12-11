@@ -1,5 +1,6 @@
 #include "mods_tab.hpp"
 #include "catalog.hpp"
+#include "gd_style.hpp"
 #include "net.hpp"
 
 #include <Geode/Geode.hpp>
@@ -90,7 +91,7 @@ namespace {
         ImGui::SetNextItemWidth(260);
         reload |= ImGui::InputTextWithHint("##query", "Поиск модов", &s.query, ImGuiInputTextFlags_EnterReturnsTrue);
         ImGui::SameLine();
-        reload |= ImGui::Button("Найти");
+        reload |= gd_style::button("Найти");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(160);
         constexpr const char* sorts[] = {"Популярные", "Обновлённые", "Новые"};
@@ -116,9 +117,10 @@ namespace {
             ImGui::TextWrapped("%s", s.status.c_str());
         }
         if (s.needsRestart) {
+            ImGui::AlignTextToFramePadding();
             ImGui::TextColored({.45f, 1.f, .45f, 1.f}, "Новые моды заработают после перезапуска игры.");
             ImGui::SameLine();
-            if (ImGui::Button("Перезапустить")) {
+            if (gd_style::button("Перезапустить")) {
                 game::restart(true);
             }
         }
@@ -129,16 +131,17 @@ namespace {
         auto pages = std::max<uint32_t>(1, (s.catalog->count + catalog::PER_PAGE - 1) / catalog::PER_PAGE);
         bool changed = false;
         ImGui::BeginDisabled(s.page <= 1);
-        if (ImGui::Button("<")) {
+        if (gd_style::button("<", {40, 0})) {
             --s.page;
             changed = true;
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
         ImGui::Text("%u / %u, всего %u", s.page, pages, s.catalog->count);
         ImGui::SameLine();
         ImGui::BeginDisabled(s.page >= pages);
-        if (ImGui::Button(">")) {
+        if (gd_style::button(">", {40, 0})) {
             ++s.page;
             changed = true;
         }
@@ -150,21 +153,24 @@ namespace {
         auto& s = state();
         auto const& v = mod.latest;
         ImGui::PushID(v.id.c_str());
+        ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(v.name.c_str());
         ImGui::SameLine();
         ImGui::TextDisabled("v%s", v.version.c_str());
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorStartPos().x - 110);
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorStartPos().x - 120);
         auto status = s.installed.contains(v.id) ? s.installed[v.id] : Installed::No;
         if (status == Installed::Yes) {
             ImGui::TextDisabled("Установлен");
         } else {
             ImGui::BeginDisabled(s.installing);
-            if (ImGui::Button(status == Installed::Outdated ? "Обновить" : "Установить", {110, 0})) {
+            if (gd_style::button(status == Installed::Outdated ? "Обновить" : "Установить", {120, 0})) {
                 install(v.id);
             }
             ImGui::EndDisabled();
         }
-        ImGui::TextDisabled("%s · %llu скачиваний", mod.developers.c_str(), static_cast<unsigned long long>(mod.downloads));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s · %llu скачиваний", mod.developers.c_str(), static_cast<unsigned long long>(mod.downloads));
+        ImGui::PopStyleColor();
         ImGui::TextWrapped("%s", v.description.c_str());
         ImGui::Separator();
         ImGui::PopID();
